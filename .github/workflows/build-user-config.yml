@@ -133,6 +133,24 @@ jobs:
         working-directory: ${{ env.base_dir }}
         run: west update --fetch-opt=--filter=tree:0
 
+      # Local fixes on top of the ZMK fork, kept in patches/zmk/ (see README).
+      - name: Apply local ZMK patches
+        working-directory: ${{ env.base_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          # A restored cache may hold a tree patched by an earlier run, so start clean.
+          git -C zmk checkout -- .
+          git -C zmk clean -fdq
+          for p in "${GITHUB_WORKSPACE}"/patches/zmk/*.patch; do
+            echo "Applying ${p##*/}"
+            if ! git -C zmk apply --verbose "$p"; then
+              echo "::error file=patches/zmk/${p##*/},title=ZMK patch no longer applies::The ZMK fork changed under this patch. If upstream fixed the bug, delete the patch; otherwise refresh it against the new revision."
+              exit 1
+            fi
+          done
+
       - name: Check ZMK revision
         working-directory: ${{ env.base_dir }}
         run: |
@@ -221,6 +239,17 @@ jobs:
         with:
           name: artifact-${{ env.artifact_name }}
           path: ${{ env.build_dir }}/artifacts
+
+      # Keep the cached west modules unpatched, so the cache never carries local fixes.
+      - name: Revert local ZMK patches
+        if: always()
+        working-directory: ${{ env.base_dir }}
+        shell: bash
+        run: |
+          if git -C zmk rev-parse --git-dir > /dev/null 2>&1; then
+            git -C zmk checkout -- .
+            git -C zmk clean -fdq
+          fi
 
   merge:
     runs-on: ubuntu-latest
